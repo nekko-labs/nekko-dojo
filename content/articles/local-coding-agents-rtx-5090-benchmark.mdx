@@ -1,0 +1,294 @@
+---
+title: 'Local Coding Agents on an RTX 5090: Which Runtime, Which Harness'
+description: 'We ran the same two models through five local runtimes and three agent harnesses on one RTX 5090, then had each agent do the same five coding tasks. The engine decides how fast tokens come out. The harness decides whether the work gets done.'
+date: 2026-12-01
+author: Philip
+tags: ['AI', 'Local Models', 'Benchmarks', 'Agents', 'Nekko Agent']
+---
+
+Running a coding agent on your own GPU means picking two things that usually get talked about as one. There is the **runtime**, the server that loads the model and turns prompts into tokens: Ollama, LM Studio, llama.cpp's own server, vLLM. And there is the **harness**, the agent that decides what to read, what to edit, what to run and when to stop: OpenClaw, DeepSeek's new Harness, or Nekko Agent.
+
+We build Nekko Agent, so read everything below knowing that. It is also why we measured instead of guessing: we wanted to know where our engine and our agent actually stand, and the first round of this benchmark found real problems in both, which we fixed before writing this up.
+
+## What we ran
+
+One machine: an RTX 5090 (32 GB), a Ryzen 9 9950X3D and 47 GB of RAM, on Windows 11. Two models that people actually run locally:
+
+- **Qwen3.8-27B**, a dense 27B model that also ships a multi-token-prediction (MTP) head, at Q4_K_M.
+- **Gemma 4 E4B**, a small model that fits on almost anything, at Q4_K_M.
+
+Five runtimes, each alone on the GPU, each at its defaults except a 64K context window:
+
+- **Nekko engine** (llama.cpp b12658)
+- **Ollama** 0.40.19
+- **LM Studio** 0.4.28 with its llama.cpp CUDA runtime 2.84.0
+- **llama-server**, plain llama.cpp b12658 with no extra flags, as the reference
+- **vLLM** 0.34.0 in Docker
+
+Every llama.cpp-based runtime read the exact same GGUF file. vLLM cannot load these GGUFs, so it ran the closest 4-bit safetensors builds of the same models: an AWQ INT4 build of Qwen3.8-27B and Google's own 4-bit QAT build of Gemma 4 E4B. Those are different bytes, and on Gemma arguably better ones, so read vLLM's agent results with that in mind. vLLM also needed two settings to work at all: its tool-call and reasoning parsers, and for Qwen a lower `max-num-seqs` (16 instead of 256) so its hybrid-attention state fits beside 64K of context. Every test here sends one request at a time.
+
+**Tier 1 measures the runtime.** We used Alex Ziskind's [llama-benchy](https://github.com/alexziskind1/llama-benchy) unchanged: a 2,048-token prompt, 32 and 128 generated tokens, five runs each, plus his fixed short prompt from [llama-throughput-lab](https://github.com/alexziskind1/llama-throughput-lab).
+
+**Tier 2 measures the agent.** Each harness gets the same five small coding tasks in a fresh copy of a project: fix a failing test, rename a function across files, turn a CSV into a JSON report, implement a function from a spec, and find an answer in the code. A script judges every run, never the agent's own claim, and some tasks have hidden checks the agent cannot see. Three repetitions per task, so 15 runs per cell.
+
+## Tier 1: how fast the runtimes are
+
+### Qwen3.8-27B
+
+<figure className="chart">
+<div className="chart-rows" role="img" aria-label="Qwen3.8-27B generation speed, 128 tokens after a 2,048-token prompt (tokens per second, higher is better)">
+<div className="chart-row" title="LM Studio: 116.7 tokens/s">
+<span className="chart-label">LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="100.0" height="10" /></svg></span>
+<span className="chart-value">116.7</span>
+</div>
+<div className="chart-row" title="Nekko engine: 104.5 tokens/s">
+<span className="chart-label">Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="89.5" height="10" /></svg></span>
+<span className="chart-value">104.5</span>
+</div>
+<div className="chart-row" title="Ollama: 74.1 tokens/s">
+<span className="chart-label">Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="63.5" height="10" /></svg></span>
+<span className="chart-value">74.1</span>
+</div>
+<div className="chart-row" title="llama-server (ref): 73.7 tokens/s">
+<span className="chart-label">llama-server (ref)</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="63.2" height="10" /></svg></span>
+<span className="chart-value">73.7</span>
+</div>
+<div className="chart-row" title="vLLM (4-bit safetensors): 72.8 tokens/s">
+<span className="chart-label">vLLM (4-bit safetensors)</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="62.4" height="10" /></svg></span>
+<span className="chart-value">72.8</span>
+</div>
+</div>
+<figcaption>Qwen3.8-27B generation speed, 128 tokens after a 2,048-token prompt (tokens per second, higher is better)</figcaption>
+</figure>
+
+| Runtime | Prompt (t/s) | Generation (t/s) | Short prompt: first token (ms) | Short prompt: generation (t/s) |
+|---|---:|---:|---:|---:|
+| Nekko engine | 3,488 | 104.5 | 144 | 193.9 |
+| Ollama | 3,456 | 74.1 | 145 | 75.7 |
+| LM Studio | 3,260 | **116.7** | 166 | 139.9 |
+| llama-server | 3,674 | 73.7 | 99 | 74.8 |
+| vLLM | **4,232** | 72.8 | **65** | 73.6 |
+
+Two runtimes generate 40 to 60% faster than the rest, and it is not because of a better kernel. LM Studio and the Nekko engine both use the model's own **MTP head** to draft tokens ahead and verify them in one pass. Everyone else decodes one token at a time and lands at about 73 tokens a second. vLLM wins prompt processing clearly, as you would expect from an engine built for throughput, but without speculation its generation matches plain llama.cpp.
+
+The short-prompt column is where speculation looks best, because a short paragraph has repetitive structure. It is also the noisiest column we have (Nekko's 193.9 is plus or minus 39), so do not read much into the gaps there.
+
+### Gemma 4 E4B
+
+<figure className="chart">
+<div className="chart-rows" role="img" aria-label="Gemma 4 E4B prompt processing, 2,048-token prompt (tokens per second, higher is better)">
+<div className="chart-row" title="Nekko engine: 22,414 tokens/s">
+<span className="chart-label">Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="100.0" height="10" /></svg></span>
+<span className="chart-value">22,414</span>
+</div>
+<div className="chart-row" title="vLLM (4-bit safetensors): 21,190 tokens/s">
+<span className="chart-label">vLLM (4-bit safetensors)</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="94.5" height="10" /></svg></span>
+<span className="chart-value">21,190</span>
+</div>
+<div className="chart-row" title="llama-server (ref): 19,579 tokens/s">
+<span className="chart-label">llama-server (ref)</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="87.3" height="10" /></svg></span>
+<span className="chart-value">19,579</span>
+</div>
+<div className="chart-row" title="Ollama: 18,501 tokens/s">
+<span className="chart-label">Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="82.5" height="10" /></svg></span>
+<span className="chart-value">18,501</span>
+</div>
+<div className="chart-row" title="LM Studio: 15,995 tokens/s">
+<span className="chart-label">LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="71.4" height="10" /></svg></span>
+<span className="chart-value">15,995</span>
+</div>
+</div>
+<figcaption>Gemma 4 E4B prompt processing, 2,048-token prompt (tokens per second, higher is better)</figcaption>
+</figure>
+
+| Runtime | Prompt (t/s) | Generation (t/s) | Short prompt: first token (ms) |
+|---|---:|---:|---:|
+| Nekko engine | **22,414** | 209.0 | 63 |
+| Ollama | 18,501 | 208.8 | 68 |
+| LM Studio | 15,995 | 203.2 | 58 |
+| llama-server | 19,579 | **212.5** | 57 |
+| vLLM | 21,190 | 176.2 | **26** |
+
+On a small model the runtimes are close. The four llama.cpp-based ones generate within 5% of each other, and the Nekko engine's lead in prompt processing comes from handling prompts 2,048 tokens at a time on NVIDIA cards instead of llama.cpp's default 512. vLLM is slower at generating here but has by far the fastest first token on a short prompt.
+
+### What changed in the Nekko engine
+
+The first round of this benchmark, the same morning, had the Nekko engine near the back: 63.5 tokens a second on Qwen3.8 and 12,924 on Gemma's prompt processing. Testing each launch flag on its own showed three things, all specific to NVIDIA cards:
+
+- **The model's MTP head was going unused.** Turning it on, together with the n-gram drafter we already used for repetitive text, is most of the Qwen3.8 gain.
+- **Our default q8_0 KV cache cost generation speed on CUDA.** We had chosen it from a measurement on Apple Silicon, where it made decoding faster. On NVIDIA it does the opposite, so Nekko now uses f16 there and keeps q8_0 only when a long context would not otherwise fit.
+- **Larger batches** (`-ub 2048 -b 2048`) made prompt processing 12 to 20% faster for about half a gigabyte of extra memory.
+
+The machine's engine was also 1,500 llama.cpp builds old. Plain llama.cpp at the current build processes Gemma prompts 43% faster than that old one did (20,078 against 14,040 tokens a second), which explained most of Ollama's lead in the first round. The new defaults landed in [Nekko Agent PR #3827](https://github.com/nekko-labs/nekko-agent/pull/3827). Macs keep the old flags until we have measured them there.
+
+## Tier 2: whether the work gets done
+
+### Qwen3.8-27B
+
+<figure className="chart">
+<div className="chart-rows" role="img" aria-label="Qwen3.8-27B: median time per coding task, every cell 15 of 15 passed (seconds, lower is better)">
+<div className="chart-row" title="Nekko Agent @ Nekko engine: 10.4 s median per task">
+<span className="chart-label">Nekko Agent @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="28.3" height="10" /></svg></span>
+<span className="chart-value">10.4</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ Nekko engine: 12.5 s median per task">
+<span className="chart-label">DeepSeek Harness @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="34.1" height="10" /></svg></span>
+<span className="chart-value">12.5</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ LM Studio: 15.1 s median per task">
+<span className="chart-label">DeepSeek Harness @ LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="41.1" height="10" /></svg></span>
+<span className="chart-value">15.1</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ vLLM: 21.9 s median per task">
+<span className="chart-label">DeepSeek Harness @ vLLM</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="59.5" height="10" /></svg></span>
+<span className="chart-value">21.9</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ Ollama: 26.5 s median per task">
+<span className="chart-label">DeepSeek Harness @ Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="72.2" height="10" /></svg></span>
+<span className="chart-value">26.5</span>
+</div>
+<div className="chart-row" title="OpenClaw @ Nekko engine: 29.6 s median per task">
+<span className="chart-label">OpenClaw @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="80.5" height="10" /></svg></span>
+<span className="chart-value">29.6</span>
+</div>
+<div className="chart-row" title="OpenClaw @ LM Studio: 30.8 s median per task">
+<span className="chart-label">OpenClaw @ LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="84.0" height="10" /></svg></span>
+<span className="chart-value">30.8</span>
+</div>
+<div className="chart-row" title="OpenClaw @ Ollama: 32.5 s median per task">
+<span className="chart-label">OpenClaw @ Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="88.5" height="10" /></svg></span>
+<span className="chart-value">32.5</span>
+</div>
+<div className="chart-row" title="OpenClaw @ vLLM: 36.7 s median per task">
+<span className="chart-label">OpenClaw @ vLLM</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="100.0" height="10" /></svg></span>
+<span className="chart-value">36.7</span>
+</div>
+</div>
+<figcaption>Qwen3.8-27B: median time per coding task, every cell 15 of 15 passed (seconds, lower is better)</figcaption>
+</figure>
+
+| Harness @ runtime | Passed | Median per task (s) | Total (s) | Median prompt tokens |
+|---|---:|---:|---:|---:|
+| Nekko Agent @ Nekko engine | 15/15 | **10.4** | **180** | 42,879 |
+| OpenClaw @ Nekko engine | 15/15 | 29.6 | 448 | 63,413 |
+| DeepSeek Harness @ Nekko engine | 15/15 | 12.5 | 192 | 37,017 |
+| OpenClaw @ Ollama | 15/15 | 32.5 | 528 | 65,633 |
+| DeepSeek Harness @ Ollama | 15/15 | 26.5 | 486 | 36,945 |
+| OpenClaw @ LM Studio | 15/15 | 30.8 | 482 | 75,272 |
+| DeepSeek Harness @ LM Studio | 15/15 | 15.1 | 245 | 42,489 |
+| OpenClaw @ vLLM | 15/15 | 36.7 | 606 | 66,184 |
+| DeepSeek Harness @ vLLM | 15/15 | 21.9 | 393 | **34,224** |
+
+With a 27B model, every harness on every runtime passed all 15 tasks, so the question becomes how long the work takes and how much it sends to the model.
+
+- **Nekko Agent was the fastest**, at 10.4 seconds a task and 3 minutes for all 15. DeepSeek Harness on the same engine was close behind at 12.5 seconds.
+- **OpenClaw took about three times as long on every runtime** (29.6 to 36.7 seconds). It made the same number of model calls as Nekko Agent (a median of 5) but sent about half again as many prompt tokens per task.
+- **The runtime shows through the agent.** DeepSeek Harness took 12.5 seconds a task on the Nekko engine and 15.1 on LM Studio, the two runtimes that use the MTP head, against 21.9 on vLLM and 26.5 on Ollama. That is the Tier 1 generation gap, showing up in finished work.
+- **DeepSeek Harness is the most frugal with tokens**, at 34K to 42K prompt tokens a task on every runtime. It is a new harness (we ran 0.2.2-rc.5) and it is already a strong one.
+
+### Gemma 4 E4B
+
+<figure className="chart">
+<div className="chart-rows" role="img" aria-label="Gemma 4 E4B coding tasks passed, out of 15 (higher is better)">
+<div className="chart-row" title="OpenClaw @ vLLM: 14/15 tasks passed">
+<span className="chart-label">OpenClaw @ vLLM</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="100.0" height="10" /></svg></span>
+<span className="chart-value">14/15</span>
+</div>
+<div className="chart-row" title="OpenClaw @ LM Studio: 12/15 tasks passed">
+<span className="chart-label">OpenClaw @ LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="85.7" height="10" /></svg></span>
+<span className="chart-value">12/15</span>
+</div>
+<div className="chart-row" title="OpenClaw @ Nekko engine: 11/15 tasks passed">
+<span className="chart-label">OpenClaw @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="78.6" height="10" /></svg></span>
+<span className="chart-value">11/15</span>
+</div>
+<div className="chart-row" title="OpenClaw @ Ollama: 11/15 tasks passed">
+<span className="chart-label">OpenClaw @ Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="78.6" height="10" /></svg></span>
+<span className="chart-value">11/15</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ Ollama: 11/15 tasks passed">
+<span className="chart-label">DeepSeek Harness @ Ollama</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="78.6" height="10" /></svg></span>
+<span className="chart-value">11/15</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ Nekko engine: 9/15 tasks passed">
+<span className="chart-label">DeepSeek Harness @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="64.3" height="10" /></svg></span>
+<span className="chart-value">9/15</span>
+</div>
+<div className="chart-row" title="Nekko Agent @ Nekko engine: 8/15 tasks passed">
+<span className="chart-label">Nekko Agent @ Nekko engine</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="57.1" height="10" /></svg></span>
+<span className="chart-value">8/15</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ vLLM: 6/15 tasks passed">
+<span className="chart-label">DeepSeek Harness @ vLLM</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="42.9" height="10" /></svg></span>
+<span className="chart-value">6/15</span>
+</div>
+<div className="chart-row" title="DeepSeek Harness @ LM Studio: 4/15 tasks passed">
+<span className="chart-label">DeepSeek Harness @ LM Studio</span>
+<span className="chart-track"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect width="28.6" height="10" /></svg></span>
+<span className="chart-value">4/15</span>
+</div>
+</div>
+<figcaption>Gemma 4 E4B coding tasks passed, out of 15 (higher is better)</figcaption>
+</figure>
+
+| Harness @ runtime | Passed | Median per task (s) | Total (s) | Median prompt tokens |
+|---|---:|---:|---:|---:|
+| Nekko Agent @ Nekko engine | 8/15 | **9.0** | **171** | **41,389** |
+| OpenClaw @ Nekko engine | 11/15 | 30.7 | 484 | 99,602 |
+| DeepSeek Harness @ Nekko engine | 9/15 | 16.7 | 238 | 65,849 |
+| OpenClaw @ Ollama | 11/15 | 32.0 | 528 | 99,030 |
+| DeepSeek Harness @ Ollama | 11/15 | 20.8 | 296 | 87,235 |
+| OpenClaw @ LM Studio | 12/15 | 38.1 | 757 | 95,614 |
+| DeepSeek Harness @ LM Studio | 4/15 | 82.8 | 1,658 | 149,221 |
+| OpenClaw @ vLLM | **14/15** | 33.7 | 542 | 106,365 |
+| DeepSeek Harness @ vLLM | 6/15 | 26.6 | 491 | 154,038 |
+
+A 4B model is where harnesses separate. Nobody gets 15 of 15, the spread between cells is wide, and with three runs per task a single lucky or unlucky run moves a cell by one. Still, some patterns hold up:
+
+- **Nekko Agent is the fastest and the least reliable here.** It finishes a task in 9 seconds and sends less than half of OpenClaw's prompt tokens, but it passed 8 of 15. In four of its seven failures the small model wrote something like "I will now read test.js" and stopped without making the call, because Nekko treats a reply without a tool call as the end of the turn. One more was the same folder-name mix-up described below, this time in the shell's working folder, and two were wrong answers. OpenClaw makes more model calls per task (a median of 8 against 5) and gets more tasks over the line, in three times the time.
+- **OpenClaw is the most dependable with a small model.** It never dropped below 11 of 15 on any runtime, and its best cell is on vLLM with Google's QAT weights.
+- **DeepSeek Harness varies the most by runtime**, from 11 of 15 on Ollama to 4 of 15 on LM Studio, where its runs ran long and failed. We have not dug into why.
+
+The first round found a second Nekko problem that we have already fixed: Gemma likes to prefix file paths with the project folder's own name, and Nekko's file tools looked for the doubled path. That caused most of its failures in the first round, before [the fix](https://github.com/nekko-labs/nekko-agent/pull/3837); the same mistake in the shell's working folder is fixed next. The "I will now ..." early stop is next on our list.
+
+## What it means
+
+- **For speed, check for speculative decoding before anything else.** On a model with an MTP head, the runtime that uses it generates 40 to 60% faster than one that does not, which dwarfs every other difference we measured. LM Studio uses it by default, and so does Nekko on NVIDIA cards; Ollama, plain llama.cpp and vLLM do not unless you configure it.
+- **For small models, the runtimes are close and the harness is what matters.** Pick the agent that finishes tasks with your model, then worry about tokens per second.
+- **The harness also decides how many tokens you burn.** On the same engine and model, the agents sent anywhere from about 37K to 154K prompt tokens per task (medians). Locally that is time; on a paid API it is money.
+
+## Caveats
+
+- One machine, one day, three runs per task. Small differences are noise.
+- vLLM ran different weights (4-bit safetensors, not the GGUF) and reserves 90% of the GPU when it starts, so its memory use is not comparable.
+- Every agent ran at its default thinking setting. OpenClaw ran as a separate Windows user, which is how it is set up on this machine.
+- The Nekko engine numbers come from a build of the current main branch run on its own, not from a released app.
+
+The harness, the task fixtures and the judging scripts are in the [Nekko Agent repository](https://github.com/nekko-labs/nekko-agent/tree/main/bench), so you can rerun all of this on your own hardware. If you do, we would like to see the numbers.
