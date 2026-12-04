@@ -102,6 +102,18 @@ export function SiteFooter() {
             project.
           </p>
           <p>
+            From Nekko Labs:{' '}
+            <a
+              href="https://nekkoagent.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-fg"
+            >
+              Nekko Agent
+              <span className="sr-only">(opens in new tab)</span>
+            </a>
+          </p>
+          <p>
             © {new Date().getFullYear()} {site.parentName}
           </p>
         </div>
