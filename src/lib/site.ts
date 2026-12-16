@@ -15,7 +15,7 @@ export const site = {
   // currently has these set to "", which `??` would pass straight through.
   url: process.env.NEXT_PUBLIC_SITE_URL || 'https://nekkodojo.com',
   discordUrl:
-    process.env.NEXT_PUBLIC_DISCORD_URL || 'https://discord.gg/nekkolabs',
+    process.env.NEXT_PUBLIC_DISCORD_URL || 'https://discord.gg/RCWm9DNQWd',
   githubUrl:
     process.env.NEXT_PUBLIC_GITHUB_URL || 'https://github.com/nekko-labs/nekko-dojo',
   parentName: 'Nekko Labs',
