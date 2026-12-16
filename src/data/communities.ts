@@ -80,7 +80,7 @@ export const projects: Project[] = [
     name: 'Nekko Agent',
     github: 'https://github.com/nekko-labs/nekko-agent',
     website: 'https://nekkoagent.com',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'Nekko Labs’ local-first AI coding and cowork desktop app: point it at Ollama, LM Studio or vLLM in one click, or bring your own cloud keys. A modern TypeScript codebase and a great place to contribute alongside our team; say hi in the Discord.',
     region: 'Japan',
@@ -97,7 +97,7 @@ export const projects: Project[] = [
     name: 'Vaizer',
     github: 'https://github.com/nekko-labs/vaizer',
     website: 'https://vaizer.app',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'Agent and prompt management, made visible: read any skill as a workflow graph before you run it, version the prompts behind it, and watch long-running agent loops from one HUD. The repo is also the Agent Skills marketplace it lists, so adding a skill is a low-barrier way to make your first open-source contribution, not just code. A Next.js + TypeScript project, developed in the open.',
     region: 'Japan',
@@ -114,7 +114,7 @@ export const projects: Project[] = [
     name: 'Hypergate',
     github: 'https://github.com/nekko-labs/hypergate',
     website: 'https://hypergate.app',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'Every MCP server, one gate: a local-first runtime and manager that runs MCP servers securely (process or Docker), supervises them, and puts a single gateway endpoint in front of any agent harness. A TypeScript daemon plus a Rust desktop shell, developed fully in the open.',
     region: 'Japan',
@@ -132,7 +132,7 @@ export const projects: Project[] = [
     // getsu.app is bought and attached to the deployment, but its DNS is still
     // parked at the registrar, so link the live URL until that lands.
     website: 'https://getsu-chi.vercel.app',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'A calm, anti-streak monthly journaling and goal-tracking app, local-first. Set goals for the year, place each on the month where it will happen, and capture that month’s highlights, struggles and photos. A friendly TypeScript project to get started on.',
     region: 'Japan',
@@ -148,7 +148,7 @@ export const projects: Project[] = [
     name: 'Nekko Dojo Skills',
     github: 'https://github.com/nekko-labs/nekko-dojo-skills',
     website: 'https://vaizer.app/skills',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'The Agent Skills hub: official and community Claude skills, installable as a Claude Code plugin marketplace. Skills are mostly markdown, so this is the gentlest way into the Nekko Labs repos: write one, open a PR, see it in the catalog.',
     region: 'Japan',
@@ -160,7 +160,7 @@ export const projects: Project[] = [
     name: 'Nekko Dojo',
     github: 'https://github.com/nekko-labs/nekko-dojo',
     website: 'https://nekko-dojo.vercel.app',
-    community: 'https://discord.gg/nekkolabs',
+    community: 'https://discord.gg/RCWm9DNQWd',
     description:
       'This site. A Next.js and TypeScript guide to training, learning, and finding work as a developer in Japan. Contributing here means improving the thing you are reading, which makes it easy to tell whether your change helped.',
     region: 'Japan',
@@ -203,7 +203,7 @@ export const networking: NetworkCommunity[] = [
   {
     id: 'nekko-discord',
     name: 'Nekko Labs Discord',
-    url: 'https://discord.gg/nekkolabs',
+    url: 'https://discord.gg/RCWm9DNQWd',
     description:
       'Our community for people switching into tech. Get unstuck, find your first real issue, and meet other career-changers and working engineers. Bring your questions.',
     platform: 'Discord',
